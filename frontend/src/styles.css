@@ -171,6 +171,21 @@ button.ghost {
   font-weight: 600;
 }
 
+.search-bar {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  flex-direction: row;
+}
+
+.search-bar input {
+  flex: 1;
+}
+
+.search-bar button {
+  flex-shrink: 0;
+}
+
 .muted {
   color: #94a3b8;
 }
