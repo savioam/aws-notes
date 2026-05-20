@@ -29,11 +29,17 @@ Parameters:
     Default: notesdb
     Description: Name of the Postgres database to create.
 
+  JWTSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: Secret key for signing JWTs (min 8 chars).
+
   EC2InstanceType:
     Type: String
-    Default: t2.micro
-    AllowedValues: [t2.micro, t3.micro, t3.small]
-    Description: EC2 instance type (t2.micro is Free Tier eligible).
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small]
+    Description: EC2 instance type (t3.micro is Free Tier eligible).
 
   EC2KeyPair:
     Type: AWS::EC2::KeyPair::KeyName
@@ -138,7 +144,7 @@ Resources:
   EC2SecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Backend EC2 — HTTP + SSH
+      GroupDescription: Backend EC2 - HTTP + SSH
       VpcId: !Ref VPC
       SecurityGroupIngress:
         - IpProtocol: tcp
@@ -157,7 +163,7 @@ Resources:
   RDSSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: RDS Postgres — access from EC2 only
+      GroupDescription: RDS Postgres - access from EC2 only
       VpcId: !Ref VPC
       SecurityGroupIngress:
         - IpProtocol: tcp
@@ -200,7 +206,7 @@ Resources:
         - !Ref RDSSecurityGroup
       PubliclyAccessible: false
       MultiAZ: false
-      BackupRetentionPeriod: 7
+      BackupRetentionPeriod: 1
       Tags:
         - Key: Name
           Value: !Sub ${EnvironmentName}-rds
@@ -250,52 +256,36 @@ Resources:
           #!/bin/bash
           set -euo pipefail
 
-          # ---- Install Node.js 20 via nvm ----
-          curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
-          export NVM_DIR="/root/.nvm"
-          . "$NVM_DIR/nvm.sh"
-          nvm install 20
-          nvm use 20
+          # ---- Install Docker & Docker Compose ----
+          dnf update -y
+          dnf install -y docker git
+          systemctl enable docker
+          systemctl start docker
+          usermod -aG docker ec2-user
 
-          # ---- Clone and configure the app ----
-          dnf install -y git
+          # Install Docker Compose plugin
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          curl -SL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64 \
+            -o /usr/local/lib/docker/cli-plugins/docker-compose
+          chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+          # ---- Clone the app ----
           cd /home/ec2-user
-          git clone https://github.com/${EnvironmentName}/mern-notes-aws.git app || mkdir -p app/backend
+          git clone https://github.com/savioam/aws-notes.git app || mkdir -p app
 
-          # Write the backend .env file
-          cat > app/backend/.env <<'ENVEOF'
+          # ---- Write .env file for Docker Compose ----
+          cat > app/.env <<ENVEOF
           DATABASE_URL=postgresql://${DBUsername}:${DBPassword}@${RDSInstance.Endpoint.Address}:${RDSInstance.Endpoint.Port}/${DBName}
           DATABASE_SSL=true
+          JWT_SECRET=${JWTSecret}
           CORS_ORIGIN=*
           PORT=4000
           ENVEOF
 
-          cd app/backend
-          npm install --production
-
-          # ---- Run with systemd ----
-          cat > /etc/systemd/system/mern-notes.service <<'SVCEOF'
-          [Unit]
-          Description=MERN Notes Backend
-          After=network.target
-
-          [Service]
-          Type=simple
-          User=ec2-user
-          WorkingDirectory=/home/ec2-user/app/backend
-          ExecStart=/root/.nvm/versions/node/v20/bin/node server.js
-          EnvironmentFile=/home/ec2-user/app/backend/.env
-          Restart=on-failure
-          RestartSec=5
-
-          [Install]
-          WantedBy=multi-user.target
-          SVCEOF
-
+          # ---- Start the backend container ----
           chown -R ec2-user:ec2-user /home/ec2-user/app
-          systemctl daemon-reload
-          systemctl enable mern-notes
-          systemctl start mern-notes
+          cd app
+          docker compose up -d backend
 
   # ============================================
   # 6. S3 Bucket (Frontend static hosting)

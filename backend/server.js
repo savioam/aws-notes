@@ -5,6 +5,8 @@ import dotenv from 'dotenv';
 import { Pool } from 'pg';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+// fixing by agent reviewer
+import fs from 'fs';
 
 dotenv.config();
 
@@ -13,12 +15,20 @@ const port = process.env.PORT || 4000;
 const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
 
 app.use(cors({ origin: corsOrigin, credentials: true }));
-app.use(express.json());
+// fixing by agent reviewer
+// app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
+  // fixing by agent reviewer
+  // ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
+  ssl: process.env.DATABASE_SSL === 'true'
+    ? process.env.RDS_CA_PATH
+      ? { ca: fs.readFileSync(process.env.RDS_CA_PATH).toString() }
+      : { rejectUnauthorized: false }
+    : false,
 });
 
 // ── Schema ────────────────────────────────────────────────────────────
@@ -33,16 +43,28 @@ async function ensureTables() {
   `);
 
   await pool.query(`
+    -- fixing by agent reviewer
+    -- CREATE TABLE IF NOT EXISTS notes (
+    --   id SERIAL PRIMARY KEY,
+    --   title TEXT NOT NULL,
+    --   body TEXT DEFAULT '',
+    --   created_at TIMESTAMPTZ DEFAULT NOW()
+    -- );
     CREATE TABLE IF NOT EXISTS notes (
       id SERIAL PRIMARY KEY,
       title TEXT NOT NULL,
       body TEXT DEFAULT '',
+      user_id INTEGER NOT NULL REFERENCES users(id),
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
   `);
 
+  // fixing by agent reviewer
+  // await pool.query(`
+  //   ALTER TABLE notes ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id);
+  // `);
   await pool.query(`
-    ALTER TABLE notes ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id);
+    ALTER TABLE notes ADD COLUMN IF NOT EXISTS user_id INTEGER NOT NULL REFERENCES users(id);
   `);
 }
 
@@ -88,6 +110,11 @@ app.post('/api/register', async (req, res) => {
   if (!email || !password) {
     return res.status(400).json({ message: 'Email and password are required' });
   }
+  // fixing by agent reviewer
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(email)) {
+    return res.status(400).json({ message: 'Invalid email format' });
+  }
   if (password.length < 6) {
     return res.status(400).json({ message: 'Password must be at least 6 characters' });
   }
@@ -106,7 +133,10 @@ app.post('/api/register', async (req, res) => {
     if (err.code === '23505') {
       return res.status(409).json({ message: 'Email already registered' });
     }
-    res.status(500).json({ message: 'Registration failed', error: err.message });
+    // fixing by agent reviewer
+    // res.status(500).json({ message: 'Registration failed', error: err.message });
+    console.error('Registration failed:', err);
+    res.status(500).json({ message: 'Registration failed' });
   }
 });
 
@@ -130,7 +160,10 @@ app.post('/api/login', async (req, res) => {
     setTokenCookie(res, token);
     res.json({ user: { id: user.id, email: user.email } });
   } catch (err) {
-    res.status(500).json({ message: 'Login failed', error: err.message });
+    // fixing by agent reviewer
+    // res.status(500).json({ message: 'Login failed', error: err.message });
+    console.error('Login failed:', err);
+    res.status(500).json({ message: 'Login failed' });
   }
 });
 
@@ -149,7 +182,10 @@ app.get('/api/health', async (_req, res) => {
     await pool.query('SELECT 1');
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   } catch (err) {
-    res.status(500).json({ status: 'error', message: err.message });
+    // fixing by agent reviewer
+    // res.status(500).json({ status: 'error', message: err.message });
+    console.error('Health check failed:', err);
+    res.status(500).json({ status: 'error', message: 'Database connectivity check failed' });
   }
 });
 
@@ -161,10 +197,17 @@ app.get('/api/notes', authenticate, async (req, res) => {
     let params;
 
     if (search) {
+      // fixing by agent reviewer
+      // query = `SELECT id AS "_id", title, body, created_at AS "createdAt"
+      //          FROM notes WHERE user_id = $1 AND (title ILIKE $2 OR body ILIKE $2)
+      //          ORDER BY created_at DESC`;
       query = `SELECT id AS "_id", title, body, created_at AS "createdAt"
-               FROM notes WHERE user_id = $1 AND (title ILIKE $2 OR body ILIKE $2)
+               FROM notes WHERE user_id = $1 AND (title ILIKE $2 ESCAPE '\\' OR body ILIKE $2 ESCAPE '\\')
                ORDER BY created_at DESC`;
-      params = [req.userId, `%${search}%`];
+      // fixing by agent reviewer
+      // params = [req.userId, `%${search}%`];
+      const escapedSearch = search.replace(/[%_\\]/g, '\\$&');
+      params = [req.userId, `%${escapedSearch}%`];
     } else {
       query = `SELECT id AS "_id", title, body, created_at AS "createdAt"
                FROM notes WHERE user_id = $1
@@ -175,7 +218,10 @@ app.get('/api/notes', authenticate, async (req, res) => {
     const { rows } = await pool.query(query, params);
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ message: 'Failed to list notes', error: err.message });
+    // fixing by agent reviewer
+    // res.status(500).json({ message: 'Failed to list notes', error: err.message });
+    console.error('Failed to list notes:', err);
+    res.status(500).json({ message: 'Failed to list notes' });
   }
 });
 
@@ -190,7 +236,10 @@ app.post('/api/notes', authenticate, async (req, res) => {
     );
     res.status(201).json(rows[0]);
   } catch (err) {
-    res.status(500).json({ message: 'Failed to create note', error: err.message });
+    // fixing by agent reviewer
+    // res.status(500).json({ message: 'Failed to create note', error: err.message });
+    console.error('Failed to create note:', err);
+    res.status(500).json({ message: 'Failed to create note' });
   }
 });
 
@@ -202,7 +251,10 @@ app.delete('/api/notes/:id', authenticate, async (req, res) => {
     await pool.query('DELETE FROM notes WHERE id = $1 AND user_id = $2', [id, req.userId]);
     res.status(204).send();
   } catch (err) {
-    res.status(500).json({ message: 'Failed to delete note', error: err.message });
+    // fixing by agent reviewer
+    // res.status(500).json({ message: 'Failed to delete note', error: err.message });
+    console.error('Failed to delete note:', err);
+    res.status(500).json({ message: 'Failed to delete note' });
   }
 });
 

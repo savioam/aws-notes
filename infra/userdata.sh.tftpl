@@ -1,0 +1,50 @@
+#!/bin/bash
+set -euo pipefail
+
+# ---- Install Node.js 20 via nvm ----
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+export NVM_DIR="/root/.nvm"
+. "$NVM_DIR/nvm.sh"
+nvm install 20
+nvm use 20
+
+# ---- Clone and configure the app ----
+dnf install -y git
+cd /home/ec2-user
+git clone https://github.com/mern-notes/mern-notes-aws.git app || mkdir -p app/backend
+
+# Write the backend .env file
+cat > app/backend/.env <<'ENVEOF'
+DATABASE_URL=postgresql://${db_username}:${db_password}@${db_host}:${db_port}/${db_name}
+DATABASE_SSL=true
+JWT_SECRET=${jwt_secret}
+CORS_ORIGIN=${cors_origin}
+PORT=4000
+ENVEOF
+
+cd app/backend
+npm install --production
+
+# ---- Run with systemd ----
+cat > /etc/systemd/system/mern-notes.service <<'SVCEOF'
+[Unit]
+Description=MERN Notes Backend
+After=network.target
+
+[Service]
+Type=simple
+User=ec2-user
+WorkingDirectory=/home/ec2-user/app/backend
+ExecStart=/root/.nvm/versions/node/v20/bin/node server.js
+EnvironmentFile=/home/ec2-user/app/backend/.env
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+SVCEOF
+
+chown -R ec2-user:ec2-user /home/ec2-user/app
+systemctl daemon-reload
+systemctl enable mern-notes
+systemctl start mern-notes

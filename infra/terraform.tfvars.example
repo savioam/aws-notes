@@ -1,0 +1,11 @@
+# Copy this file to terraform.tfvars and fill in the values
+# terraform.tfvars is gitignored — never commit secrets
+
+aws_region        = "us-east-1"
+environment_name  = "mern-notes"
+db_username       = "postgres"
+db_password       = "YourSecurePassword123"
+db_name           = "notesdb"
+jwt_secret        = "your-jwt-secret-here"
+ec2_instance_type = "t2.micro"
+ec2_key_pair      = "your-key-pair-name"
